@@ -1,0 +1,160 @@
+:root {
+  --bg: #111318;
+  --bar: #1b1e26;
+  --bar-border: #2a2e39;
+  --text: #e6e8ee;
+  --muted: #9aa1b2;
+  --accent: #5b8cff;
+  --ok: #3ccf7a;
+  --loading: #e8b84a;
+  --bad: #ff5d5d;
+  font-family: "Segoe UI", system-ui, sans-serif;
+  font-size: 13px;
+  color: var(--text);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  background: var(--bg);
+  overflow: hidden;
+  user-select: none;
+}
+
+button {
+  font: inherit;
+  color: var(--text);
+  background: #262a35;
+  border: 1px solid var(--bar-border);
+  border-radius: 4px;
+  padding: 1px 8px;
+  cursor: pointer;
+}
+
+button:hover:not(:disabled) {
+  background: #313646;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+#top-bar {
+  position: fixed;
+  inset: 0 0 auto 0;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px;
+  background: var(--bar);
+  border-bottom: 1px solid var(--bar-border);
+}
+
+#add {
+  background: var(--accent);
+  border-color: var(--accent);
+  padding: 3px 12px;
+}
+
+#title {
+  margin-left: auto;
+  color: var(--muted);
+}
+
+.bar {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  background: var(--bar);
+  border-bottom: 1px solid var(--bar-border);
+  overflow: hidden;
+}
+
+.dot {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.dot.ok {
+  background: var(--ok);
+}
+
+.dot.loading {
+  background: var(--loading);
+}
+
+.dot.failed,
+.dot.crashed {
+  background: var(--bad);
+}
+
+.label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  cursor: text;
+}
+
+.label-input {
+  flex: 1;
+  min-width: 0;
+  font: inherit;
+  color: var(--text);
+  background: #0d0f13;
+  border: 1px solid var(--accent);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.bar button {
+  flex: none;
+  font-size: 12px;
+}
+
+.message,
+.slot {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 16px;
+  text-align: center;
+  color: var(--muted);
+}
+
+.slot {
+  border: 1px dashed var(--bar-border);
+}
+
+#first-run {
+  position: fixed;
+  inset: 36px 0 0 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#first-run[hidden] {
+  display: none;
+}
+
+#add-first {
+  font-size: 16px;
+  padding: 10px 20px;
+  background: var(--accent);
+  border-color: var(--accent);
+}
