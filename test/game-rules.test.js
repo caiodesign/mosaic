@@ -15,6 +15,14 @@ test('only https pages are allowed', () => {
   assert.equal(R.isAllowedUrl(undefined), false);
 });
 
+test('only pages on the game site count as the game', () => {
+  assert.equal(R.isGameUrl('https://play.roclassicidle.com.br/'), true);
+  assert.equal(R.isGameUrl('https://play.roclassicidle.com.br/jogo?x=1'), true);
+  assert.equal(R.isGameUrl('https://discord.com/invite/abc'), false);
+  assert.equal(R.isGameUrl('https://play.roclassicidle.com.br.evil.example/'), false);
+  assert.equal(R.isGameUrl(''), false);
+});
+
 test('game preferences are locked down and keep running in the background', () => {
   assert.deepEqual(R.gamePreferences('persist:acc-12345678'), {
     partition: 'persist:acc-12345678', sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false,

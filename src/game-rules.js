@@ -10,6 +10,14 @@ function isAllowedUrl(url) {
   }
 }
 
+function isGameUrl(url) {
+  try {
+    return new URL(url).origin === new URL(GAME_URL).origin;
+  } catch {
+    return false;
+  }
+}
+
 function gamePreferences(partition) {
   return { partition, sandbox: true, contextIsolation: true, nodeIntegration: false, backgroundThrottling: false };
 }
@@ -29,4 +37,4 @@ function statusFromEvent(event, errorCode) {
   }
 }
 
-module.exports = { GAME_URL, isAllowedUrl, gamePreferences, statusFromEvent };
+module.exports = { GAME_URL, isAllowedUrl, isGameUrl, gamePreferences, statusFromEvent };

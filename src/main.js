@@ -1,10 +1,11 @@
 // RO Multi: one window, one isolated game panel per Ragnarok account.
-const { app, BrowserWindow, ipcMain, dialog, screen, session } = require('electron');
+const { app, BrowserWindow, Menu, ipcMain, dialog, screen, session } = require('electron');
 const path = require('node:path');
 const { computeLayout } = require('./layout');
 const S = require('./state');
 const { restoreBounds } = require('./window-state');
 const { createGameView } = require('./game-view');
+const { GAME_URL, isGameUrl } = require('./game-rules');
 
 const DEFAULT_SIZE = { width: 1400, height: 900 };
 const HIDE_VIEW_STATUSES = new Set(['failed', 'crashed']);
@@ -140,7 +141,9 @@ function start() {
   handle('ui:reload', ['string'], (id) => {
     const view = views.get(id);
     if (!view) return false;
-    view.webContents.reload();
+    // Reload brings a panel back to the game if it ended up on another site.
+    if (isGameUrl(view.webContents.getURL())) view.webContents.reload();
+    else view.webContents.loadURL(GAME_URL).catch(() => {});
     return true;
   });
 
@@ -154,6 +157,8 @@ function start() {
   app.on('window-all-closed', () => app.quit());
 
   app.whenReady().then(() => {
+    // No app menu: Alt is a Ragnarok hotkey and must not pop a menu bar, and Ctrl+W must not close everything.
+    Menu.setApplicationMenu(null);
     stateFile = path.join(app.getPath('userData'), 'state.json');
     state = S.loadState(stateFile);
     const bounds = restoreBounds(state.window, screen.getAllDisplays(), DEFAULT_SIZE);
@@ -208,5 +213,16 @@ function start() {
     });
     win.loadFile(path.join(__dirname, 'ui', 'index.html'));
     ensureViews();
-  });
+  }).catch(failStartup);
+}
+
+// A startup problem (for example an unreadable state.json) must not leave a hidden process holding the lock.
+function failStartup(error) {
+  const detail = error && error.message ? error.message : String(error);
+  if (process.env.RO_MULTI_DATA) {
+    console.error('RO Multi could not start:', detail);
+  } else {
+    dialog.showErrorBox('RO Multi could not start', `${detail}\n\nSaved data folder: ${app.getPath('userData')}`);
+  }
+  app.exit(1);
 }
