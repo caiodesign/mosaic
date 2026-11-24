@@ -1,0 +1,14 @@
+{
+  "name": "ro-multi",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Play several Ragnarok accounts side by side in one window",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "electron": "45.2.3"
+  }
+}
