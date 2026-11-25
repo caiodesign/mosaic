@@ -44,3 +44,17 @@ test('sizes never go negative in a tiny window', () => {
   const { panels } = computeLayout({ width: 10, height: 40, ids: ['a', 'b', 'c', 'd'], enlargedId: null });
   for (const p of panels) for (const r of [p.bar, p.game]) assert.ok(r.width >= 0 && r.height >= 0);
 });
+
+test('an open side panel takes a strip on the right of its own panel only', () => {
+  const { panels } = computeLayout({ width: 1400, height: 900, ids: ['a', 'b'], enlargedId: null, sideIds: ['b'] });
+  assert.equal(panels[0].side, undefined);
+  assert.deepEqual(panels[0].game, { x: 0, y: 62, width: 699, height: 838 });
+  assert.deepEqual(panels[1].game, { x: 701, y: 62, width: 437, height: 838 });
+  assert.deepEqual(panels[1].side, { x: 1140, y: 62, width: 260, height: 838 });
+});
+
+test('a side panel never takes more than half of a narrow panel', () => {
+  const { panels } = computeLayout({ width: 300, height: 400, ids: ['a'], enlargedId: null, sideIds: ['a'] });
+  assert.equal(panels[0].side.width, 150);
+  assert.equal(panels[0].game.width, 148);
+});

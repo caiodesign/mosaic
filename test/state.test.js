@@ -75,3 +75,16 @@ test('removing an unknown account removes nothing', () => {
   assert.equal(r.removed, null);
   assert.equal(r.state.accounts.length, 1);
 });
+
+test('plugin options are saved per account and keep only known boolean keys', () => {
+  const a = S.addAccount(S.defaultState());
+  const b = S.addAccount(a.state);
+  let { state, ok } = S.setPluginOptions(b.state, a.account.id, 'ro-dps', { open: true, enabled: 'yes', evil: true });
+  assert.equal(ok, true);
+  assert.deepEqual(S.pluginOptions(state, a.account.id, 'ro-dps'), { open: true });
+  assert.deepEqual(S.pluginOptions(state, b.account.id, 'ro-dps'), {});
+  ({ state } = S.setPluginOptions(state, a.account.id, 'ro-dps', { enabled: false }));
+  assert.deepEqual(S.pluginOptions(state, a.account.id, 'ro-dps'), { open: true, enabled: false });
+  assert.equal(S.setPluginOptions(state, 'nope', 'ro-dps', { open: true }).ok, false);
+  assert.equal(S.setPluginOptions(state, a.account.id, 'ro-dps', {}).ok, false);
+});

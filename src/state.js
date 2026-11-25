@@ -65,4 +65,28 @@ function removeAccount(state, id) {
   };
 }
 
-module.exports = { defaultState, loadState, saveState, addAccount, renameAccount, removeAccount, MAX_ACCOUNTS, MAX_LABEL };
+// Per-account plugin choices, booleans only: enabled (runs at all), active (its bar switch), open (its side panel).
+const PLUGIN_KEYS = ['enabled', 'active', 'open'];
+
+function pluginOptions(state, id, pluginId) {
+  const account = state.accounts.find((a) => a.id === id);
+  const saved = account && account.plugins && account.plugins[pluginId];
+  return saved && typeof saved === 'object' ? saved : {};
+}
+
+function setPluginOptions(state, id, pluginId, patch) {
+  if (!state.accounts.some((a) => a.id === id)) return { state, ok: false };
+  const clean = {};
+  for (const key of PLUGIN_KEYS) if (typeof (patch || {})[key] === 'boolean') clean[key] = patch[key];
+  if (!Object.keys(clean).length) return { state, ok: false };
+  const accounts = state.accounts.map((a) => {
+    if (a.id !== id) return a;
+    const plugins = a.plugins && typeof a.plugins === 'object' ? a.plugins : {};
+    return { ...a, plugins: { ...plugins, [pluginId]: { ...pluginOptions(state, id, pluginId), ...clean } } };
+  });
+  return { state: { ...state, accounts }, ok: true };
+}
+
+module.exports = {
+  defaultState, loadState, saveState, addAccount, renameAccount, removeAccount, pluginOptions, setPluginOptions, MAX_ACCOUNTS, MAX_LABEL,
+};

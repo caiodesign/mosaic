@@ -158,3 +158,126 @@ button:disabled {
   background: var(--accent);
   border-color: var(--accent);
 }
+
+/* ---- plugins ---------------------------------------------------------------------------------------------------- */
+
+.plugin-slot {
+  flex: none;
+  display: flex;
+  gap: 6px;
+}
+
+.bar button.on {
+  border-color: var(--accent);
+  color: #fff;
+  background: #2b3a63;
+}
+
+.side {
+  position: absolute;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  background: var(--bar);
+  border-left: 1px solid var(--bar-border);
+  overflow-y: auto;
+  user-select: text;
+}
+
+.dps-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.dps-title {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dps-info,
+.dps-detail,
+.dps-note {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.dps-note {
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.dps-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dps-member {
+  padding: 5px 6px;
+  border: 1px solid var(--bar-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.dps-member.self {
+  border-color: #34497e;
+}
+
+.dps-member.away {
+  opacity: 0.5;
+}
+
+.dps-head,
+.dps-skill {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dps-name {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.dps-value {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.dps-meter {
+  height: 4px;
+  margin: 3px 0;
+  background: #0d0f13;
+  border-radius: 2px;
+  overflow: hidden;
+}
+
+.dps-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.dps-skills {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--bar-border);
+  font-size: 12px;
+}
+
+.dps-skills[hidden] {
+  display: none;
+}
+
+.dps-skill span:last-child {
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}

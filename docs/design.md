@@ -17,7 +17,8 @@ juggling separate browser profiles or browsers. Each account must stay logged in
 
 ## Non-goals
 
-- No automation, bots, clicking or reading game data. The app only displays the game; the player plays.
+- No bots: the app never plays for the player. The only exceptions are the plugins below, each one small, visible in the
+  panel bar and switchable per account (changed on 2026-11-24, see "Plugins").
 - No server, account system, telemetry, remote code or auto-update.
 - No installer for now.
 
@@ -60,3 +61,34 @@ juggling separate browser profiles or browsers. Each account must stay logged in
 - File structure and code organization.
 - Exact visual styling of the bars (keep them thin and out of the game's way).
 - How to handle a panel that crashes or fails to load (show a short message and a Reload button).
+
+## Plugins (added 2026-11-24)
+
+The app is meant to host other websites later, so anything specific to one site lives in a plugin
+(`src/plugins/<id>/`), listed in `src/plugins/index.js`. The contract is documented at the top of `src/plugins/host.js`.
+
+- **Per panel.** Every game panel runs its own copy of each plugin, so accounts in different parties get separate
+  numbers.
+- **The game page stays untouched.** Plugins run in the main process. A plugin that needs the page's WebSocket traffic,
+  or needs to press a page button, gets it through Electron's DevTools protocol, attached to that panel only while
+  such a plugin runs. Game panels keep their sandbox, context isolation and no-preload rule.
+- **Match by address.** A plugin starts and stops as the panel's page changes, based on its `matches(url)`.
+- **UI.** A plugin can add an on/off switch to the panel bar, and a side panel (drawn by `src/ui/plugins/<id>.js`
+  from the plugin's `status()` data) that takes a strip on the right of that account's panel.
+- **Saved per account:** whether each plugin is on and whether its side panel is open (`accounts[].plugins` in
+  `state.json`).
+
+### DPS meter (`ro-dps`), on by default on the Ragnarok site
+
+A port of the party DPS meter from `ro-classic-idle-helper` (spec: that project's `docs/dps-meter.md`). Read-only.
+The bar shows the player's DPS and the party's; the button opens the full board with per-skill breakdown and Reset.
+Only hits within about 14 cells of the character are visible to the client, so far-away members show as incomplete.
+Tables come from the live client: `node scripts/gen-ro-tables.mjs` after a game update.
+
+### Anti-idle (`ro-anti-idle`), off by default
+
+The server puts a character to sleep after 30 minutes standing still in a town. The client never kicks on lack of
+mouse or keyboard input, so fake input would not help. Instead: when the character has been in a town for 2 minutes
+without moving or fighting, and the party leader is online on another map, the plugin clicks the game's own
+"Teleportar até o líder" button (at most once every 30 s). It does nothing when the player is the leader, has no
+party, or the leader is in the same map.
