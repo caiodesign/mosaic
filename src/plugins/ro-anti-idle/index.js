@@ -1,6 +1,7 @@
 // Anti-idle: the server puts a character to sleep after 30 minutes standing still in a town.
-// When ours has been idle in a town for `idleMinutes` and the party leader is online on another
-// map, press the game's "teleport to the party leader" button.
+// When ours has been idle in a town for `idleMinutes`, leave town: press the game's "teleport to the
+// party leader" button when the leader is online on another map, otherwise go back to the last
+// hunting map (the last non-town map we were on) through the hunting-maps window (see step() below).
 // It always watches the game (so it knows the party and map when switched on mid-session), and only presses
 // the button while the player has its switch on (ctx.active()).
 //
@@ -25,7 +26,21 @@ const { matchesGame, safeContext, OUTDATED_TABLES } = require('../ro-common/game
 const { TOWNS } = require('./towns');
 
 const DEFAULTS = Object.freeze({ idleMinutes: 2 });
-const BUTTON = 'button.ph-ir-ao-lider';
+const LEADER_BUTTON = 'button.ph-ir-ao-lider';
+// The hunting-maps window, checked in Online.js:
+//   button.hb-cacar        on the HUD, toggles .hm-window (.is-open) and asks the server for the map catalog
+//   input.hm-search        onSearchInput: filters the list by map, monster or drop and leaves the regions step
+//   .hm-card-go[data-mapa] a map card's travel button (none on the current map's card or on locked maps);
+//                          the click calls sendTravel (CZ_RAGIDLE_VIAJAR), which also closes the window
+//   button.hm-voltar-caca  drawn by renderVoltarACacar for the catalog's voltarPara (the server's own last
+//                          hunting map), never drawn without one
+const WINDOW_BUTTON = 'button.hb-cacar';
+const WINDOW_OPEN = '.hm-window.is-open';
+const SEARCH = 'input.hm-search';
+const SERVER_HUNT_BUTTON = 'button.hm-voltar-caca';
+const cardGo = (map) => `.hm-card-go[data-mapa="${map}"]`;
+const SAFE_MAP = /^[a-z0-9_@-]{1,32}$/i; // map ids from packets go into a selector only if they look like this
+const TRIP_TICKS = 8; // ticks a trip may spend waiting for the window, the search box and the card
 const COOLDOWN_MS = 30_000; // after any attempt
 const MAX_COOLDOWN_MS = 5 * 60_000; // attempts that changed nothing back off up to this
 const CHOSEN_SLEEP_MS = 60_000; // a sleep that follows the player's own "sleep" request this closely was chosen
@@ -61,11 +76,33 @@ function ago(ms) {
   return `${Math.floor(sec / 3600)} h ago`;
 }
 
-const FAILURE_NOTES = {
-  missing: 'Teleport button not found',
-  disabled: 'Teleport button is disabled',
-  failed: 'Teleport did not work',
-};
+// Words for the notes, by target; hunt notes name the map when we know it (map ids are not people's names).
+function words(target, map) {
+  if (target === 'leader') {
+    return {
+      doing: 'teleporting to the leader',
+      then: 'teleport to the leader',
+      busy: 'Teleporting to the leader...',
+      done: 'Teleported to the leader',
+      missing: 'Teleport button not found',
+      disabled: 'Teleport button is disabled',
+      failed: 'Teleport did not work',
+    };
+  }
+  const where = map || 'the last hunting map';
+  return {
+    doing: `going back to ${where}`,
+    then: `back to ${where}`,
+    busy: `Going back to ${where}...`,
+    done: map ? `Went back to ${map}` : 'Went back to hunting',
+    missing: map ? `Could not find the way back to ${map}` : 'No hunting map to go back to',
+    disabled: map ? `Travel to ${map} is not available` : 'The hunting maps button is disabled',
+    failed: 'Going back to hunting did not work',
+  };
+}
+const CLICK_RESULTS = ['clicked', 'missing', 'disabled', 'failed'];
+const CHECK_RESULTS = ['present', 'missing', 'disabled', 'failed'];
+const TYPE_RESULTS = ['typed', 'missing', 'disabled', 'failed'];
 
 function create(hostCtx) {
   const ctx = safeContext(hostCtx, DEFAULTS);
@@ -78,9 +115,13 @@ function create(hostCtx) {
   let loggedStreak = false;
   let nextTryAt = 0;
   let lastAttemptAt = null;
-  let inFlight = false;
-  let lastAction = null; // { at, trigger: 'idle' | 'sleep' | 'test', result }
-  let lastClickAt = null;
+  let trip = null; // the attempt in progress: { trigger, target, map, step, ticks, busy }
+  let lastAction = null; // { at, trigger: 'idle' | 'sleep' | 'test', target: 'leader' | 'hunt', result }
+  let lastActionMap = null; // the hunting map lastAction aimed at, for its note
+  let lastSuccess = null; // { at, target, map }
+  let huntMap = null; // the last map we were on that is not a town; kept across reloads
+  let huntChar = null; // the character huntMap belongs to
+  let huntBefore = null; // the hunting map before huntMap, in case huntMap turns out to be a town
   let asleep = false; // the server says we are asleep
   let sleepPending = false; // asleep in town and not chosen: one attempt is due
   let chosenSleepAt = null;
@@ -113,23 +154,41 @@ function create(hostCtx) {
     if (lastAttemptAt !== null) nextTryAt = Math.min(nextTryAt, lastAttemptAt + COOLDOWN_MS);
   }
 
-  identity.on('enterWorld', party.clear);
-  identity.on('map', () => {
+  identity.on('enterWorld', () => {
+    party.clear();
+    // Another character's hunting map is not ours.
+    if (huntChar !== null && identity.charId !== huntChar) huntMap = huntBefore = null;
+    huntChar = identity.charId;
+  });
+  identity.on('map', (map) => {
     asleep = false;
     sleepPending = false;
+    trip = null; // a trip in progress worked, or something else moved us
+    if (map && !isTown(map) && map !== huntMap) {
+      huntBefore = huntMap;
+      huntMap = map;
+    }
     activity();
   });
 
-  // Why we can't teleport, or null when the leader is online on another map.
-  function noLeaderReason() {
+  // The hunting map, if it is safe to put in a selector.
+  const knownHuntMap = () => (huntMap && SAFE_MAP.test(huntMap) ? huntMap : null);
+
+  // 'leader' when the party leader is online on another map, else 'hunt' (we lead, no party, the
+  // leader is offline, on our map or somewhere unknown).
+  function target() {
     const leader = party.size ? party.leader() : null;
-    if (!leader) return 'No party leader to teleport to';
-    if (identity.accountId === null) return 'Waiting for the login to know who we are';
-    if (leader.aid === identity.accountId) return 'You lead the party: nobody to teleport to';
-    if (!leader.online) return 'The party leader is offline';
-    if (!leader.map || !identity.map) return "The party leader's map is not known yet";
-    if (leader.map === identity.map) return 'The party leader is on this map';
-    return null;
+    const elsewhere = leader && leader.aid !== identity.accountId && leader.online && leader.map && identity.map && leader.map !== identity.map;
+    return elsewhere ? 'leader' : 'hunt';
+  }
+
+  // The server's verdict on a map. A "hunting map" that turns out to be a town is not one.
+  function learnTown(map, town) {
+    townVerdicts.set(map, town);
+    if (town && huntMap === map) {
+      huntMap = huntBefore;
+      huntBefore = null;
+    }
   }
 
   function sleepPacket(p) {
@@ -137,7 +196,7 @@ function create(hostCtx) {
     if (!s || s.recusa) return;
     if (s.dormindo === true) {
       const chosen = chosenSleepAt !== null && ctx.now() - chosenSleepAt < CHOSEN_SLEEP_MS;
-      if (s.cidade === true && identity.map) townVerdicts.set(identity.map, true);
+      if (s.cidade === true && identity.map) learnTown(identity.map, true);
       if (!asleep) sleepPending = s.cidade === true && !chosen;
       asleep = true;
     } else {
@@ -152,7 +211,7 @@ function create(hostCtx) {
     const c = b && b.contexto;
     if (!c || typeof c !== 'object' || typeof c.ehCidade !== 'boolean' || typeof c.mapa !== 'string' || !c.mapa) return;
     if (b.personagemId != null && identity.charId !== null && b.personagemId !== identity.charId) return;
-    townVerdicts.set(mapName(c.mapa.toLowerCase()), c.ehCidade);
+    learnTown(mapName(c.mapa.toLowerCase()), c.ehCidade);
   }
 
   function received(id, p) {
@@ -191,30 +250,90 @@ function create(hostCtx) {
     },
   });
 
-  // ---- teleporting -------------------------------------------------------------
+  // ---- leaving town ------------------------------------------------------------
+  // One attempt is a trip of page calls, at most one in flight, one step per tick:
+  //   leader: click the teleport button.
+  //   hunt:   'open'    if the window is not open already, click Cacar: anything but clicked ends the trip
+  //           'search'  (map known) type the map id into the search box; missing: retry next tick
+  //           'go'      click that exact map's travel button; missing: retry, disabled ends, clicked ends
+  //           'server'  (map unknown) click the server's Voltar a cacar button; clicked ends, else retry
+  //           'check'   out of ticks: if the window is open, 'close' it with Cacar; the trip ends as missing
   function attempt(trigger) {
-    inFlight = true;
     streak++;
-    notify();
+    const where = target();
+    trip = { trigger, target: where, map: where === 'hunt' ? knownHuntMap() : null, step: 'open', ticks: 0, busy: false };
+    step();
+  }
+
+  // One page call for the current trip; a late answer for a cancelled trip is ignored.
+  function call(kind, args, valid, handle) {
+    const mine = trip;
+    mine.busy = true;
     Promise.resolve()
-      .then(() => hostCtx.clickElement(BUTTON))
+      .then(() => hostCtx[kind](...args))
       .catch(() => 'failed')
       .then((result) => {
-        if (disposed) return;
-        inFlight = false;
-        if (!['clicked', 'missing', 'disabled', 'failed'].includes(result)) result = 'failed';
-        const t = ctx.now();
-        lastAttemptAt = t;
-        lastAction = { at: t, trigger, result };
-        // 30 s after any attempt, doubling while attempts change nothing (no move, no map change).
-        nextTryAt = t + Math.min(COOLDOWN_MS * 2 ** (Math.max(streak, 1) - 1), MAX_COOLDOWN_MS);
-        if (result === 'clicked') lastClickAt = t;
-        else if (!loggedStreak) {
-          loggedStreak = true;
-          ctx.log(`${FAILURE_NOTES[result]}, backing off`);
-        }
-        notify();
+        if (disposed || trip !== mine) return;
+        mine.busy = false;
+        handle(valid.includes(result) ? result : 'failed');
       });
+  }
+  const click = (selector, handle) => call('clickElement', [selector], CLICK_RESULTS, handle);
+  const check = (selector, handle) => call('checkElement', [selector], CHECK_RESULTS, handle);
+  const type = (selector, text, handle) => call('typeInto', [selector, text], TYPE_RESULTS, handle);
+
+  // Search, card and server-button ticks share one budget; when it runs out, give up.
+  function spend() {
+    if (trip && ++trip.ticks >= TRIP_TICKS) trip.step = 'check';
+  }
+
+  function step() {
+    if (!trip || trip.busy) return;
+    if (trip.target === 'leader') return click(LEADER_BUTTON, finish);
+    const map = trip.map;
+    const afterOpen = map ? 'search' : 'server';
+    switch (trip.step) {
+      case 'open':
+        // The check and the click both belong to the first tick.
+        return check(WINDOW_OPEN, (open) => {
+          if (open === 'present') return (trip.step = afterOpen);
+          click(WINDOW_BUTTON, (r) => (r === 'clicked' ? (trip.step = afterOpen) : finish(r)));
+        });
+      case 'search':
+        return type(SEARCH, map, (r) => {
+          if (r !== 'typed' && r !== 'missing') return finish(r);
+          if (r === 'typed') trip.step = 'go';
+          spend(); // missing: the window or the catalog is still loading
+        });
+      case 'go':
+        return click(cardGo(map), (r) => {
+          if (r === 'missing') spend(); // the list is still re-rendering
+          else finish(r);
+        });
+      case 'server':
+        return click(SERVER_HUNT_BUTTON, (r) => (r === 'clicked' ? finish(r) : spend()));
+      case 'check':
+        return check(WINDOW_OPEN, (r) => (r === 'present' ? (trip.step = 'close') : finish('missing')));
+      case 'close':
+        return click(WINDOW_BUTTON, () => finish('missing'));
+    }
+  }
+
+  function finish(result) {
+    const { trigger, target: where, map } = trip;
+    trip = null;
+    const t = ctx.now();
+    lastAttemptAt = t;
+    lastAction = { at: t, trigger, target: where, result };
+    lastActionMap = map;
+    // 30 s after any attempt, doubling while attempts change nothing (no move, no map change).
+    nextTryAt = t + Math.min(COOLDOWN_MS * 2 ** (Math.max(streak, 1) - 1), MAX_COOLDOWN_MS);
+    if (result === 'clicked') lastSuccess = { at: t, target: where, map };
+    else if (!loggedStreak) {
+      loggedStreak = true;
+      ctx.log(`${words(where, map)[result]}, backing off`);
+    }
+    notify();
   }
 
   function idleFor() {
@@ -226,48 +345,43 @@ function create(hostCtx) {
     const t = ctx.now();
     const inTown = isTown(identity.map);
     const idle = idleFor();
-    const reason = inTown ? noLeaderReason() : null;
-    const due = inTown && !reason && (asleep ? sleepPending : lastActivity !== null && idle >= idleMs());
-    return { t, inTown, idle, reason, due, coolingDown: t < nextTryAt };
+    const known = identity.accountId !== null;
+    const due = inTown && known && (asleep ? sleepPending : lastActivity !== null && idle >= idleMs());
+    return { t, inTown, idle, known, due, coolingDown: t < nextTryAt };
   }
 
   function view() {
-    const { t, inTown, idle, reason, due, coolingDown } = situation();
+    const { t, inTown, idle, known, due, coolingDown } = situation();
     const map = identity.map;
-    const since = lastClickAt !== null ? `. Teleported to the leader ${ago(t - lastClickAt)}` : '';
-    let state;
+    const done = lastSuccess && `${words(lastSuccess.target, lastSuccess.map).done} ${ago(t - lastSuccess.at)}`;
+    const where = target();
+    const next = words(where, where === 'hunt' ? knownHuntMap() : null);
+    let state = 'watching';
     let note;
-    if (!isActive() && !inFlight) {
-      state = 'off';
-      note = 'Off: switch on to teleport to the party leader when idle in a town';
-    } else if (inFlight) {
+    if (trip) {
       state = 'teleporting';
-      note = 'Teleporting to the leader...';
+      note = words(trip.target, trip.map).busy;
+    } else if (!isActive()) {
+      state = 'off';
+      note = 'Off: switch on to leave town when idle (to the party leader or the last hunting map)';
     } else if (!map) {
-      state = 'watching';
       note = 'Waiting to see which map we are on';
     } else if (!inTown) {
-      state = 'watching';
-      note = lastClickAt !== null ? `Teleported to the leader ${ago(t - lastClickAt)}` : `In ${map}, not a town`;
-    } else if (reason) {
-      state = 'no-leader';
-      note = asleep ? `Asleep in town. ${reason}` : reason;
+      note = done || `In ${map}, not a town`;
+    } else if (!known) {
+      note = 'Waiting for the login to know who we are';
     } else if (due && coolingDown) {
       state = 'waiting';
       const wait = duration(nextTryAt - t);
-      note =
-        lastAction && lastAction.result !== 'clicked'
-          ? `${FAILURE_NOTES[lastAction.result]}, retrying in ${wait}`
-          : `Teleported to the leader ${ago(t - lastClickAt)}, retrying in ${wait}`;
+      const last = lastAction.result === 'clicked' ? done : words(lastAction.target, lastActionMap)[lastAction.result];
+      note = `${last}, retrying in ${wait}`;
     } else if (due) {
       state = 'idle';
-      note = asleep ? 'Asleep in town, teleporting to the leader' : `Idle in ${map} for ${duration(idle)}, teleporting to the leader`;
+      note = asleep ? `Asleep in town, ${next.doing}` : `Idle in ${map} for ${duration(idle)}, ${next.doing}`;
     } else if (asleep) {
-      state = 'watching';
-      note = sleepPending ? 'Asleep in town' : 'Asleep in town, already tried the teleport (or the sleep was chosen)';
+      note = sleepPending ? 'Asleep in town' : 'Asleep in town, already tried to leave (or the sleep was chosen)';
     } else {
-      state = 'watching';
-      note = `In ${map}, still ${duration(idleMs() - idle)}${since}`;
+      note = `In ${map}, still ${duration(idleMs() - idle)}, then ${next.then}${done ? `. ${done}` : ''}`;
     }
     return { state, note, inTown, idleSec: Math.floor(idle / 1000), lastAction: lastAction && { ...lastAction } };
   }
@@ -302,16 +416,21 @@ function create(hostCtx) {
       lastActivity = null;
       asleep = false;
       sleepPending = false;
+      trip = null;
       notify();
     },
 
     tick() {
       if (disposed) return;
       try {
-        const { due, coolingDown } = situation();
-        if (due && !inFlight && !coolingDown && isActive()) {
-          if (asleep) sleepPending = false; // one attempt per sleep
-          attempt(asleep ? 'sleep' : 'idle');
+        if (trip && !isActive()) trip = null; // switched off mid-trip: stop where we are
+        if (trip) step();
+        else {
+          const { due, coolingDown } = situation();
+          if (due && !coolingDown && isActive()) {
+            if (asleep) sleepPending = false; // one attempt per sleep
+            attempt(asleep ? 'sleep' : 'idle');
+          }
         }
         notify();
       } catch {}
@@ -325,23 +444,23 @@ function create(hostCtx) {
       }
     },
 
-    // 'test': teleport now, whatever the timer says (the leader must still be on another map).
+    // 'test': leave town now, whatever the timer and the map say (the login must be known).
     action(name) {
       if (disposed || name !== 'test' || !isActive()) return;
       try {
-        if (inFlight) return;
-        const reason = noLeaderReason();
-        if (reason) {
-          ctx.log(`Test: ${reason.charAt(0).toLowerCase()}${reason.slice(1)}`);
+        if (trip) return;
+        if (identity.accountId === null) {
+          ctx.log('Test: waiting for the login to know who we are');
           return;
         }
         attempt('test');
+        notify();
       } catch {}
     },
 
     dispose() {
       disposed = true;
-      inFlight = false;
+      trip = null;
       sockets.clear();
     },
   };
@@ -350,6 +469,7 @@ function create(hostCtx) {
 module.exports = {
   id: 'ro-anti-idle',
   name: 'Anti-idle',
+  description: 'Keeps the server from putting you to sleep in town: after 2 minutes idle in a town it teleports to your party leader or goes back to your last hunting map.',
   matches: matchesGame,
   needs: { websocket: true, page: true },
   ui: { toggle: 'Anti-idle' },

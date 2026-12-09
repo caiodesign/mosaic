@@ -2,11 +2,13 @@
 const panels = document.getElementById('panels');
 const addButton = document.getElementById('add');
 const firstRun = document.getElementById('first-run');
-const FAILED_TEXT = "Couldn't load the game. Check your internet and press Reload.";
+const pluginsPage = document.getElementById('plugins-page');
+const tabButtons = [...document.querySelectorAll('#tabs .tab')];
+const FAILED_TEXT = "Couldn't load this page. Check the address and your internet, then press Reload.";
 
 let current = null;
 let plugins = {}; // account id -> plugins for its current page, refreshed about once a second
-let editing = null; // { id, value } while a label is being renamed
+let editing = null; // { id, field: 'label' | 'url', value, invalid } while a label or address is being edited
 let rendering = false;
 
 function el(tag, className, text) {
@@ -30,12 +32,32 @@ function button(text, onClick) {
   return node;
 }
 
-function labelEditor(account) {
-  const input = el('input', 'label-input');
-  input.maxLength = 30;
+// "https://example.com/" shows as "example.com"; the full address is in the tooltip.
+function shortUrl(url) {
+  return String(url || '').replace(/^https:\/\//, '').replace(/\/$/, '');
+}
+
+const SAVE = {
+  label: (id, value) => window.mosaic.rename(id, value),
+  url: (id, value) => window.mosaic.setUrl(id, value),
+};
+
+function editor(account) {
+  const { field } = editing;
+  const input = el('input', `${field}-input${editing.invalid ? ' invalid' : ''}`);
+  input.maxLength = field === 'label' ? 30 : 2048;
+  input.spellcheck = false;
   input.value = editing.value;
+  if (field === 'url') {
+    input.placeholder = 'example.com';
+    input.title = editing.invalid ? 'Only https addresses work. Enter to go, Esc to cancel.' : 'Enter to go, Esc to cancel';
+  }
   input.addEventListener('input', () => {
     editing.value = input.value;
+    if (editing.invalid) {
+      editing.invalid = false;
+      input.classList.remove('invalid');
+    }
   });
   input.addEventListener('keydown', async (event) => {
     if (event.key === 'Escape') {
@@ -43,14 +65,16 @@ function labelEditor(account) {
       render();
     } else if (event.key === 'Enter') {
       const value = input.value;
-      editing = null;
-      await window.roMulti.rename(account.id, value);
+      const ok = await SAVE[field](account.id, value);
+      // A rejected address stays open and turns red so it can be fixed; a rejected label just goes back.
+      if (!ok && field === 'url' && editing && editing.id === account.id) editing = { ...editing, value, invalid: true };
+      else editing = null;
       render();
     }
   });
   input.addEventListener('blur', () => {
     if (rendering) return; // the input was only replaced by a redraw
-    if (editing && editing.id === account.id) {
+    if (editing && editing.id === account.id && editing.field === field) {
       editing = null;
       render();
     }
@@ -67,16 +91,30 @@ function panelBar(panel, account, status) {
   place(bar, panel.bar);
   bar.append(el('span', `dot ${status || ''}`));
 
-  if (editing && editing.id === account.id) {
-    bar.append(labelEditor(account));
+  const editingHere = editing && editing.id === account.id ? editing.field : null;
+  if (editingHere === 'label') {
+    bar.append(editor(account));
   } else {
     const label = el('span', 'label', account.label);
     label.title = 'Click to rename';
     label.addEventListener('click', () => {
-      editing = { id: account.id, value: account.label };
+      editing = { id: account.id, field: 'label', value: account.label };
       render();
     });
     bar.append(label);
+  }
+
+  if (editingHere === 'url') {
+    bar.append(editor(account));
+  } else {
+    const address = el('span', 'url', shortUrl(account.url));
+    address.title = `${account.url}
+Click to change this window's address`;
+    address.addEventListener('click', () => {
+      editing = { id: account.id, field: 'url', value: account.url };
+      render();
+    });
+    bar.append(address);
   }
 
   const slot = el('span', 'plugin-slot');
@@ -85,9 +123,9 @@ function panelBar(panel, account, status) {
 
   const enlarged = current.enlargedId === account.id;
   bar.append(
-    button(enlarged ? 'Restore' : 'Enlarge', () => window.roMulti.toggleEnlarge(account.id)),
-    button('Reload', () => window.roMulti.reload(account.id)),
-    button('Remove', () => window.roMulti.remove(account.id)),
+    button(enlarged ? 'Restore' : 'Enlarge', () => window.mosaic.toggleEnlarge(account.id)),
+    button('Reload', () => window.mosaic.reload(account.id)),
+    button('Remove', () => window.mosaic.remove(account.id)),
   );
   return bar;
 }
@@ -106,14 +144,14 @@ function pluginControls(slot, account) {
         text: `${p.ui.toggle}: ${p.active ? 'on' : 'off'}`,
         on: p.active,
         title: `${p.name}${note}`,
-        run: () => window.roMulti.setPluginActive(account.id, p.id, !p.active),
+        run: () => window.mosaic.setPluginActive(account.id, p.id, !p.active),
       });
     }
     if (p.ui.panel && p.running) {
       const view = window.pluginViews && window.pluginViews[p.id];
       const text = view && view.summary ? view.summary(p.status) : p.name;
       const open = pluginOpen(account, p.id);
-      items.push({ key: `${p.id}:panel`, text, on: open, title: open ? `Hide the ${p.name}` : `Show the ${p.name}`, run: () => window.roMulti.setPluginOpen(account.id, p.id, !open) });
+      items.push({ key: `${p.id}:panel`, text, on: open, title: open ? `Hide the ${p.name}` : `Show the ${p.name}`, run: () => window.mosaic.setPluginOpen(account.id, p.id, !open) });
     }
   }
   const keys = items.map((item) => item.key).join();
@@ -150,7 +188,7 @@ function renderSide(box, account) {
     box.dataset.plugin = p.id;
     box.dataset.ready = '';
   }
-  view.render(p.status, box, (name) => window.roMulti.pluginAction(account.id, p.id, name), account.id);
+  view.render(p.status, box, (name) => window.mosaic.pluginAction(account.id, p.id, name), account.id);
 }
 
 function renderPlugins() {
@@ -168,7 +206,7 @@ function renderPlugins() {
 function failureMessage(panel, account) {
   const box = el('div', 'message');
   place(box, panel.game);
-  box.append(el('div', null, FAILED_TEXT), button('Reload', () => window.roMulti.reload(account.id)));
+  box.append(el('div', null, FAILED_TEXT), button('Reload', () => window.mosaic.reload(account.id)));
   return box;
 }
 
@@ -176,14 +214,75 @@ function emptySlot(rect) {
   const box = el('div', 'slot');
   place(box, rect);
   box.append(el('div', null, 'Empty slot'));
-  const add = button('+ Add account', () => window.roMulti.add());
+  const add = button('+ Add window', () => window.mosaic.add());
   add.disabled = !current.canAdd;
   box.append(add);
   return box;
 }
 
+const CONTROL_TEXT = {
+  switch: "While on, it still waits until you also switch it on in a window's panel bar.",
+  panel: 'While on, its button in the panel bar opens the board.',
+  none: 'While on, it runs on its own.',
+};
+
+function enableSwitch(p) {
+  const node = button(p.enabled ? 'On' : 'Off', () => window.mosaic.setPluginEnabled(p.id, !p.enabled));
+  node.className = `switch${p.enabled ? ' on' : ''}`;
+  node.setAttribute('role', 'switch');
+  node.setAttribute('aria-checked', String(p.enabled));
+  node.title = p.enabled ? `Turn the ${p.name} off in every window` : `Turn the ${p.name} on in every window`;
+  return node;
+}
+
+function pluginCard(group) {
+  const card = el('article', 'plugin-card');
+  card.append(el('h2', null, group.name), el('p', 'muted', group.description));
+
+  const site = el('div', 'plugin-site');
+  site.append(el('span', 'muted', 'Only used on '));
+  site.append(el('code', null, group.site));
+  site.append(el('span', 'muted', ` ${group.siteNote}. On any other address it stays off.`));
+  card.append(site);
+
+  const list = el('ul', 'plugin-list');
+  for (const p of group.plugins) {
+    const item = el('li', p.enabled ? null : 'disabled');
+    const head = el('div', 'plugin-head');
+    head.append(el('strong', null, p.name), enableSwitch(p));
+    item.append(head, el('p', null, p.description), el('p', 'muted', p.enabled ? CONTROL_TEXT[p.control] || '' : 'Off: not running in any window.'));
+    list.append(item);
+  }
+  card.append(list);
+
+  const used = group.windows.length
+    ? `In use in: ${group.windows.join(', ')}`
+    : 'None of your windows is on this site right now.';
+  card.append(el('p', `plugin-windows${group.windows.length ? '' : ' muted'}`, used));
+  return card;
+}
+
+function renderPluginsPage() {
+  const heading = el('header', 'plugins-heading');
+  heading.append(
+    el('h1', null, 'Plugins'),
+    el('p', 'muted', 'Plugins add tools for one site. Each one only starts in a window whose page is on its site.'),
+  );
+  pluginsPage.replaceChildren(heading, ...(current.catalog || []).map(pluginCard));
+}
+
 function render() {
   if (!current) return;
+  const onPlugins = current.tab === 'plugins';
+  for (const tab of tabButtons) tab.classList.toggle('active', tab.dataset.tab === (onPlugins ? 'plugins' : 'windows'));
+  pluginsPage.hidden = !onPlugins;
+  panels.hidden = onPlugins;
+  addButton.hidden = onPlugins;
+  if (onPlugins) {
+    firstRun.hidden = true;
+    renderPluginsPage();
+    return;
+  }
   const nodes = [];
   for (const panel of current.layout.panels) {
     const account = current.accounts.find((a) => a.id === panel.id);
@@ -205,13 +304,14 @@ function render() {
   renderPlugins();
 }
 
-addButton.addEventListener('click', () => window.roMulti.add());
-document.getElementById('add-first').addEventListener('click', () => window.roMulti.add());
-window.roMulti.onPlugins((value) => {
+addButton.addEventListener('click', () => window.mosaic.add());
+for (const tab of tabButtons) tab.addEventListener('click', () => window.mosaic.setTab(tab.dataset.tab));
+document.getElementById('add-first').addEventListener('click', () => window.mosaic.add());
+window.mosaic.onPlugins((value) => {
   plugins = value || {};
   renderPlugins();
 });
-window.roMulti.onState((state) => {
+window.mosaic.onState((state) => {
   current = state;
   plugins = state.plugins || {};
   if (editing && !state.accounts.some((a) => a.id === editing.id)) editing = null;

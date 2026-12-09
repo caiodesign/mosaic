@@ -1,5 +1,7 @@
-// Rules for game panels that do not need Electron, so they can be unit-tested.
-const GAME_URL = 'https://play.roclassicidle.com.br/';
+// Rules for site panels that do not need Electron, so they can be unit-tested.
+// Where a window starts when it has no address of its own (windows saved before addresses existed).
+const DEFAULT_URL = 'https://play.roclassicidle.com.br/';
+const MAX_URL = 2048;
 const CANCELLED_NAVIGATION = -3;
 
 function isAllowedUrl(url) {
@@ -10,9 +12,25 @@ function isAllowedUrl(url) {
   }
 }
 
-function isGameUrl(url) {
+// Turns what the player typed into a window's address: "example.com" becomes "https://example.com/".
+// Returns null for anything that is not an https page.
+function normalizeUrl(input) {
+  const text = String(input ?? '').trim();
+  if (!text || text.length > MAX_URL || /\s/.test(text)) return null;
+  const withScheme = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : 'https://' + text;
   try {
-    return new URL(url).origin === new URL(GAME_URL).origin;
+    const url = new URL(withScheme);
+    if (url.protocol !== 'https:' || !url.hostname) return null;
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+// True when both addresses are on the same site (scheme, host and port).
+function sameSite(a, b) {
+  try {
+    return new URL(a).origin === new URL(b).origin;
   } catch {
     return false;
   }
@@ -37,4 +55,4 @@ function statusFromEvent(event, errorCode) {
   }
 }
 
-module.exports = { GAME_URL, isAllowedUrl, isGameUrl, gamePreferences, statusFromEvent };
+module.exports = { DEFAULT_URL, MAX_URL, isAllowedUrl, normalizeUrl, sameSite, gamePreferences, statusFromEvent };

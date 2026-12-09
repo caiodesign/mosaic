@@ -1,6 +1,6 @@
-// One isolated, locked-down game panel per account. Never logs URLs: login redirects can carry tokens.
+// One isolated, locked-down site panel per window. Never logs URLs: login redirects can carry tokens.
 const { WebContentsView, session } = require('electron');
-const { GAME_URL, isAllowedUrl, gamePreferences, statusFromEvent } = require('./game-rules');
+const { isAllowedUrl, gamePreferences, statusFromEvent } = require('./game-rules');
 
 const ALLOWED_PERMISSIONS = new Set(['fullscreen', 'clipboard-sanitized-write']);
 const lockedSessions = new WeakSet();
@@ -64,7 +64,7 @@ function createGameView({ account, parent, onStatus }) {
   });
   contents.on('render-process-gone', () => report('crashed'));
 
-  contents.loadURL(GAME_URL).catch(() => {
+  contents.loadURL(account.url).catch(() => {
     // did-fail-load already reported the failure.
   });
   return view;

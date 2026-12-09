@@ -1,4 +1,4 @@
-// One-time import: turns saved login sessions from another Electron data folder into RO Multi accounts.
+// One-time import: turns saved login sessions from another Electron data folder into Mosaic windows.
 const fs = require('node:fs');
 const path = require('node:path');
 const S = require('./state');
@@ -6,7 +6,7 @@ const S = require('./state');
 function importLogins({ sourceUserData, targetUserData, sources }) {
   const stateFile = path.join(targetUserData, 'state.json');
   let state = S.loadState(stateFile);
-  if (state.accounts.length) throw new Error('RO Multi already has accounts; import skipped so nothing is overwritten');
+  if (state.accounts.length) throw new Error('Mosaic already has windows; import skipped so nothing is overwritten');
 
   const imported = [];
   for (const { partitionDir, label } of sources) {

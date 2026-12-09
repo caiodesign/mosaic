@@ -229,3 +229,34 @@ test('the bar switch is a per-account active flag the plugin reads; it does not 
   assert.equal(ctx.active(), true);
   assert.deepEqual(host.snapshot().map((p) => [p.running, p.active]), [[true, true]]);
 });
+
+test('checkElement asks the page without clicking', async () => {
+  let ctx;
+  const page = { id: 'p', name: 'p', matches: () => true, needs: { page: true }, create: (c) => ((ctx = c), {}) };
+  const { contents } = setup([page]);
+  contents.navigate('https://any.example/');
+  let expression = '';
+  contents.debugger.sendCommand = (method, params) => {
+    expression = params.expression;
+    return Promise.resolve({ result: { value: 'present' } });
+  };
+  assert.equal(await ctx.checkElement('.w.is-open'), 'present');
+  assert.ok(expression.includes('const action = "check"'));
+  contents.debugger.sendCommand = () => Promise.resolve({ result: { value: 'clicked' } });
+  assert.equal(await ctx.checkElement('.w'), 'failed', 'a check never reports a click');
+});
+
+test('typeInto sends the text as data, never as code', async () => {
+  let ctx;
+  const page = { id: 'p', name: 'p', matches: () => true, needs: { page: true }, create: (c) => ((ctx = c), {}) };
+  const { contents } = setup([page]);
+  contents.navigate('https://any.example/');
+  let expression = '';
+  contents.debugger.sendCommand = (method, params) => {
+    expression = params.expression;
+    return Promise.resolve({ result: { value: 'typed' } });
+  };
+  assert.equal(await ctx.typeInto('.hm-search', 'prt_fild08"`); alert(1); //'), 'typed');
+  assert.ok(expression.includes(JSON.stringify('prt_fild08"`); alert(1); //')));
+  assert.equal(await ctx.typeInto('.hm-search', 42), 'failed');
+});

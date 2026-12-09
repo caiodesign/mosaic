@@ -1,13 +1,15 @@
-// RO Multi: one window, one isolated game panel per Ragnarok account.
+// Mosaic: several sites side by side in one window, each panel with its own address and its own isolated login.
 const { app, BrowserWindow, Menu, ipcMain, dialog, screen, session } = require('electron');
+const fs = require('node:fs');
 const path = require('node:path');
 const { computeLayout } = require('./layout');
 const S = require('./state');
 const { restoreBounds } = require('./window-state');
 const { createGameView } = require('./game-view');
-const { GAME_URL, isGameUrl } = require('./game-rules');
+const { sameSite } = require('./game-rules');
 const { createPluginHost } = require('./plugins/host');
 const PLUGINS = require('./plugins');
+const { describeCatalog } = require('./plugins/catalog');
 
 const DEFAULT_SIZE = { width: 1400, height: 900 };
 const HIDE_VIEW_STATUSES = new Set(['failed', 'crashed']);
@@ -15,15 +17,33 @@ const PLUGIN_PUSH_MS = 300; // at most this often after a plugin reports a chang
 const PLUGIN_TICK_MS = 1000; // live numbers (like DPS over the last seconds) move even without new events
 const MAX_ACTION_NAME = 40;
 
-// Test runs point this at a scratch folder so they never touch the real saved accounts.
-if (process.env.RO_MULTI_DATA) {
-  app.setPath('userData', path.resolve(process.env.RO_MULTI_DATA));
+const APP_NAME = 'Mosaic';
+const OLD_DATA_FOLDER = 'ro-multi'; // the app was called RO Multi; its saved logins and windows move over once
+
+// Test runs point this at a scratch folder so they never touch the real saved windows.
+if (process.env.MOSAIC_DATA) {
+  app.setPath('userData', path.resolve(process.env.MOSAIC_DATA));
   // In test runs, print crashes and exit instead of showing an error window on the desktop.
   process.on('uncaughtException', (error) => {
     console.error('Uncaught Exception:', error && error.stack ? error.stack : error);
     app.exit(1);
   });
 }
+
+// Before the single-instance lock, which lives in the data folder.
+function moveOldData() {
+  const oldFolder = path.join(app.getPath('appData'), OLD_DATA_FOLDER);
+  const newFolder = app.getPath('userData');
+  if (oldFolder === newFolder || !fs.existsSync(oldFolder) || fs.existsSync(newFolder)) return;
+  try {
+    fs.renameSync(oldFolder, newFolder);
+  } catch {
+    // Most likely the old app is still open and holds its files: keep using the old folder so nothing is lost.
+    app.setPath('userData', oldFolder);
+  }
+}
+
+if (!process.env.MOSAIC_DATA) moveOldData();
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -39,10 +59,21 @@ function start() {
   const hosts = new Map(); // account id -> plugin host for that panel
   const status = {};
   let sideKey = '';
+  let tab = 'windows'; // 'windows' shows the panels; 'plugins' hides them so the Plugins page underneath is visible
   let pushTimer = null;
   let pluginTicker = null;
 
   const save = () => S.saveState(stateFile, state);
+
+  // A window's plugin choices, with the app-wide on/off from the Plugins tab taking over "enabled" once it is set.
+  function pluginChoices(id, pluginId) {
+    const choices = S.pluginOptions(state, id, pluginId);
+    const enabled = S.pluginEnabled(state, pluginId);
+    return typeof enabled === 'boolean' ? { ...choices, enabled } : choices;
+  }
+
+  // What the Plugins tab shows for a plugin's switch: the saved choice, else the plugin's default.
+  const pluginOn = (plugin) => S.pluginEnabled(state, plugin.id) ?? plugin.enabledByDefault !== false;
 
   // Accounts whose panel shows a plugin's side panel: the plugin must be running on the current page and opened by the player.
   function sideIds() {
@@ -85,7 +116,7 @@ function start() {
       const view = views.get(panel.id);
       if (!view) continue;
       view.setBounds(panel.game);
-      view.setVisible(!HIDE_VIEW_STATUSES.has(status[panel.id]));
+      view.setVisible(tab === 'windows' && !HIDE_VIEW_STATUSES.has(status[panel.id]));
     }
     for (const id of layout.hidden) {
       const view = views.get(id);
@@ -99,6 +130,8 @@ function start() {
       enlargedId: state.enlargedId,
       canAdd: state.accounts.length < S.MAX_ACCOUNTS,
       plugins: pluginSnapshots(),
+      tab,
+      catalog: describeCatalog(PLUGINS, state.accounts, pluginOn),
     });
   }
 
@@ -118,7 +151,7 @@ function start() {
         createPluginHost({
           contents: view.webContents,
           plugins: PLUGINS,
-          options: (pluginId) => S.pluginOptions(state, account.id, pluginId),
+          options: (pluginId) => pluginChoices(account.id, pluginId),
           onChange: schedulePush,
           // Plugin messages are short diagnostics; they never carry page contents.
           log: (msg) => console.log(`[${account.label}] ${msg}`),
@@ -169,7 +202,7 @@ function start() {
     if (!account) return false;
     const { response } = await dialog.showMessageBox(win, {
       type: 'warning',
-      title: 'Remove account',
+      title: 'Remove window',
       message: `Remove ${account.label}? Its saved login will be deleted.`,
       buttons: ['Remove', 'Cancel'],
       defaultId: 1,
@@ -183,6 +216,23 @@ function start() {
     const ses = session.fromPartition(account.partition);
     await ses.clearStorageData();
     await ses.clearCache();
+    return true;
+  });
+
+  // Changes a window's address: saved at once, and the panel goes there.
+  handle('ui:set-url', ['string', 'string'], (id, input) => {
+    const result = S.setAccountUrl(state, id, input);
+    if (!result.ok) return false;
+    state = result.state;
+    sync();
+    views.get(id)?.webContents.loadURL(result.url).catch(() => {});
+    return true;
+  });
+
+  handle('ui:set-tab', ['string'], (value) => {
+    if (value !== 'windows' && value !== 'plugins') return false;
+    tab = value;
+    sync({ persist: false });
     return true;
   });
 
@@ -217,6 +267,17 @@ function start() {
     return true;
   });
 
+  // The Plugins tab's switch: turns a plugin on or off in every window at once, saved for next time.
+  handle('ui:plugin-enabled', ['string', 'boolean'], (pluginId, enabled) => {
+    if (!findPlugin(pluginId)) return false;
+    const result = S.setPluginEnabled(state, pluginId, enabled);
+    if (!result.ok) return false;
+    state = result.state;
+    for (const host of hosts.values()) host.refresh();
+    sync();
+    return true;
+  });
+
   handle('ui:plugin-action', ['string', 'string', 'string'], (id, pluginId, name) => {
     const host = hosts.get(id);
     if (!host || !findPlugin(pluginId) || !name || name.length > MAX_ACTION_NAME) return false;
@@ -225,10 +286,11 @@ function start() {
 
   handle('ui:reload', ['string'], (id) => {
     const view = views.get(id);
-    if (!view) return false;
-    // Reload brings a panel back to the game if it ended up on another site.
-    if (isGameUrl(view.webContents.getURL())) view.webContents.reload();
-    else view.webContents.loadURL(GAME_URL).catch(() => {});
+    const account = findAccount(id);
+    if (!view || !account) return false;
+    // Reload brings a panel back to its own address if it ended up on another site (or never loaded).
+    if (sameSite(view.webContents.getURL(), account.url)) view.webContents.reload();
+    else view.webContents.loadURL(account.url).catch(() => {});
     return true;
   });
 
@@ -252,7 +314,7 @@ function start() {
       ...bounds,
       minWidth: 640,
       minHeight: 480,
-      title: 'RO Multi',
+      title: APP_NAME,
       backgroundColor: '#111318',
       autoHideMenuBar: true,
       show: false,
@@ -312,10 +374,10 @@ function start() {
 // A startup problem (for example an unreadable state.json) must not leave a hidden process holding the lock.
 function failStartup(error) {
   const detail = error && error.message ? error.message : String(error);
-  if (process.env.RO_MULTI_DATA) {
-    console.error('RO Multi could not start:', detail);
+  if (process.env.MOSAIC_DATA) {
+    console.error(`${APP_NAME} could not start:`, detail);
   } else {
-    dialog.showErrorBox('RO Multi could not start', `${detail}\n\nSaved data folder: ${app.getPath('userData')}`);
+    dialog.showErrorBox(`${APP_NAME} could not start`, `${detail}\n\nSaved data folder: ${app.getPath('userData')}`);
   }
   app.exit(1);
 }

@@ -1,4 +1,4 @@
-# RO Multi: design
+# Mosaic (formerly RO Multi): design
 
 Date: 2026-11-24
 
@@ -88,7 +88,49 @@ Tables come from the live client: `node scripts/gen-ro-tables.mjs` after a game 
 ### Anti-idle (`ro-anti-idle`), off by default
 
 The server puts a character to sleep after 30 minutes standing still in a town. The client never kicks on lack of
-mouse or keyboard input, so fake input would not help. Instead: when the character has been in a town for 2 minutes
-without moving or fighting, and the party leader is online on another map, the plugin clicks the game's own
-"Teleportar até o líder" button (at most once every 30 s). It does nothing when the player is the leader, has no
-party, or the leader is in the same map.
+mouse or keyboard input, so fake input would not help. Instead, when the character has been in a town for 2 minutes
+without moving or fighting (and the panel's switch is on), the plugin leaves town using the game's own buttons:
+
+- **Leader online on another map:** clicks "Teleportar até o líder".
+- **Otherwise** (the player leads, has no party, the leader is offline or in the same town): goes back to the last
+  hunting map, the last non-town map it saw this session. It opens the hunting-maps window ("Caçar"), types the
+  map into its search box and clicks the travel button of exactly that map. With no known map (app started in town)
+  it uses the window's own "Voltar a caçar" button instead. It gives up after about 8 seconds and closes the window
+  it opened.
+
+At most one attempt every 30 s, doubling up to 5 min while attempts change nothing. The plugin always watches the
+game, so switching it on mid-session works at once. The tooltip on the switch says what it is waiting for.
+
+## Mosaic: any site, one address per window (added 2026-12-08)
+
+The app was renamed from RO Multi to Mosaic and no longer assumes one site.
+
+- **Address per window.** Each panel bar shows its window's address after the label; clicking it opens an edit field.
+  Enter loads the page and saves the address in `accounts[].url` in `state.json`, so it opens there next session.
+  Esc cancels. Only https pages are accepted: typing `example.com` becomes `https://example.com/`, anything else
+  (http, file, javascript, data) turns the field red and leaves it open.
+- **New windows** start on the address of the last window added, so a second login for the same site is one click.
+  Windows saved before this change (and the first window ever) open https://play.roclassicidle.com.br/.
+- **Reload** reloads the page if the panel is still on its window's site, otherwise goes back to the saved address.
+- **Wording:** "account" became "window" in the UI ("+ Add window", new labels "Window N"). The code and `state.json`
+  still call them accounts.
+- **Saved data** moves once from `%APPDATA%\ro-multi` to `%APPDATA%\mosaic` on the first Mosaic launch. If the old
+  folder is in use (RO Multi still open), Mosaic keeps using the old folder that time and tries again next launch.
+- **Shortcut:** `scripts/create-shortcut.ps1` now makes `Mosaic.lnk` and removes `RO Multi.lnk`. The project folder
+  is still `Workspace\ro-multi`.
+- Plugins are unchanged: they still start only on pages their `matches(url)` accepts, so the DPS meter and anti-idle
+  appear only in windows on the Ragnarok site.
+
+## Plugins tab (added 2026-12-08)
+
+The top bar has two tabs, **Windows** (the panels) and **Plugins**. The Plugins tab hides the panels and lists plugins
+grouped by site (`src/plugins/catalog.js`). Each group shows the site it is limited to, each plugin's description
+(the `description` field of the plugin module) and how it is turned on, and which windows' saved addresses are on that
+site. The site shown comes from the same check the plugins use, and a test keeps every plugin in exactly one group.
+Each plugin has an **On/Off switch** on the tab. It applies to every window at once, takes effect immediately (the
+plugin stops, its panel bar buttons and side panel disappear) and is saved as `plugins.<id>.enabled` in
+`state.json`. Until it is first used, each plugin's own default applies (both start on). Anti-idle also keeps its
+per-window switch in the panel bar: when on here, it still acts only in windows where that switch is on too. The
+current tab is not saved; the app always opens on Windows.
+
+- **RO Classic Idle:** the DPS meter and Anti-idle, only on https://play.roclassicidle.com.br/ and its pages.

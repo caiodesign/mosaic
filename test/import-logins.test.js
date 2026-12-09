@@ -32,5 +32,5 @@ test('copies existing test sessions into new accounts', () => {
 test('refuses to overwrite an app that already has accounts', () => {
   const { source, target } = setup();
   importLogins({ sourceUserData: source, targetUserData: target, sources });
-  assert.throws(() => importLogins({ sourceUserData: source, targetUserData: target, sources }), /already has accounts/);
+  assert.throws(() => importLogins({ sourceUserData: source, targetUserData: target, sources }), /already has windows/);
 });

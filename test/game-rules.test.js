@@ -2,8 +2,22 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const R = require('../src/game-rules');
 
-test('the game address is the Ragnarok site', () => {
-  assert.equal(R.GAME_URL, 'https://play.roclassicidle.com.br/');
+test('the default address is the Ragnarok site', () => {
+  assert.equal(R.DEFAULT_URL, 'https://play.roclassicidle.com.br/');
+});
+
+test('typed addresses become https pages, anything else is refused', () => {
+  assert.equal(R.normalizeUrl('example.com'), 'https://example.com/');
+  assert.equal(R.normalizeUrl('  example.com:8443/x?y=1  '), 'https://example.com:8443/x?y=1');
+  assert.equal(R.normalizeUrl('https://play.roclassicidle.com.br'), 'https://play.roclassicidle.com.br/');
+  assert.equal(R.normalizeUrl('http://example.com'), null);
+  assert.equal(R.normalizeUrl('javascript:alert(1)'), null);
+  assert.equal(R.normalizeUrl('file:///C:/Windows'), null);
+  assert.equal(R.normalizeUrl('data:text/html,hi'), null);
+  assert.equal(R.normalizeUrl('a b.com'), null);
+  assert.equal(R.normalizeUrl(''), null);
+  assert.equal(R.normalizeUrl(undefined), null);
+  assert.equal(R.normalizeUrl('https://x.com/' + 'a'.repeat(R.MAX_URL)), null);
 });
 
 test('only https pages are allowed', () => {
@@ -15,12 +29,12 @@ test('only https pages are allowed', () => {
   assert.equal(R.isAllowedUrl(undefined), false);
 });
 
-test('only pages on the game site count as the game', () => {
-  assert.equal(R.isGameUrl('https://play.roclassicidle.com.br/'), true);
-  assert.equal(R.isGameUrl('https://play.roclassicidle.com.br/jogo?x=1'), true);
-  assert.equal(R.isGameUrl('https://discord.com/invite/abc'), false);
-  assert.equal(R.isGameUrl('https://play.roclassicidle.com.br.evil.example/'), false);
-  assert.equal(R.isGameUrl(''), false);
+test('sameSite compares scheme, host and port only', () => {
+  const home = 'https://play.roclassicidle.com.br/';
+  assert.equal(R.sameSite('https://play.roclassicidle.com.br/jogo?x=1', home), true);
+  assert.equal(R.sameSite('https://discord.com/invite/abc', home), false);
+  assert.equal(R.sameSite('https://play.roclassicidle.com.br.evil.example/', home), false);
+  assert.equal(R.sameSite('', home), false);
 });
 
 test('game preferences are locked down and keep running in the background', () => {

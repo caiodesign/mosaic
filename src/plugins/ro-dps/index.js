@@ -93,6 +93,7 @@ function create(hostCtx) {
 module.exports = {
   id: 'ro-dps',
   name: 'DPS meter',
+  description: "Your DPS and your party's in the panel bar. The button opens the full board with a per-skill breakdown.",
   matches: matchesGame,
   needs: { websocket: true },
   ui: { panel: true }, // the board is drawn by src/ui/plugins/ro-dps.js

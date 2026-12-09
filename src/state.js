@@ -1,13 +1,15 @@
-// Saved app state: the account list, which panel is enlarged, and the window position.
-// Every function returns new objects and leaves its input untouched.
+// Saved app state: the window list (each with its own login storage and address), which panel is enlarged, and the
+// app window position. Internally a panel is still called an "account". Every function returns new objects and leaves
+// its input untouched.
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const { DEFAULT_URL, normalizeUrl } = require('./game-rules');
 
 const MAX_ACCOUNTS = 4;
 const MAX_LABEL = 30;
 
 function defaultState() {
-  return { version: 1, accounts: [], enlargedId: null, window: null };
+  return { version: 1, accounts: [], enlargedId: null, window: null, plugins: {} };
 }
 
 function isValid(data) {
@@ -24,7 +26,10 @@ function loadState(file) {
   }
   try {
     const data = JSON.parse(text);
-    if (isValid(data)) return { ...defaultState(), ...data };
+    if (isValid(data)) {
+      const plugins = data.plugins && typeof data.plugins === 'object' && !Array.isArray(data.plugins) ? data.plugins : {};
+      return withUrls({ ...defaultState(), ...data, plugins });
+    }
   } catch {
     // Falls through to keeping the bad file aside.
   }
@@ -38,11 +43,30 @@ function saveState(file, state) {
   fs.renameSync(temp, file);
 }
 
+// Windows saved before each had its own address (or with a broken one) open the default site.
+function withUrls(state) {
+  const accounts = state.accounts.map((a) => {
+    const url = normalizeUrl(a && a.url);
+    return url && url === a.url ? a : { ...a, url: url || DEFAULT_URL };
+  });
+  return { ...state, accounts };
+}
+
+// A new window opens the same site as the last one added, so adding a second login for a site takes one click.
 function addAccount(state) {
   if (state.accounts.length >= MAX_ACCOUNTS) return { state, account: null };
   const id = 'acc-' + crypto.randomBytes(4).toString('hex');
-  const account = { id, label: 'Account ' + (state.accounts.length + 1), partition: 'persist:' + id };
+  const last = state.accounts[state.accounts.length - 1];
+  const url = (last && normalizeUrl(last.url)) || DEFAULT_URL;
+  const account = { id, label: 'Window ' + (state.accounts.length + 1), partition: 'persist:' + id, url };
   return { state: { ...state, accounts: [...state.accounts, account] }, account };
+}
+
+function setAccountUrl(state, id, input) {
+  const url = normalizeUrl(input);
+  if (!url || !state.accounts.some((a) => a.id === id)) return { state, ok: false, url: null };
+  const accounts = state.accounts.map((a) => (a.id === id ? { ...a, url } : a));
+  return { state: { ...state, accounts }, ok: true, url };
 }
 
 function renameAccount(state, id, label) {
@@ -87,6 +111,20 @@ function setPluginOptions(state, id, pluginId, patch) {
   return { state: { ...state, accounts }, ok: true };
 }
 
+// App-wide on/off per plugin, set on the Plugins tab. undefined until the player chooses: the plugin's default applies.
+function pluginEnabled(state, pluginId) {
+  const saved = state.plugins && state.plugins[pluginId];
+  return saved && typeof saved.enabled === 'boolean' ? saved.enabled : undefined;
+}
+
+function setPluginEnabled(state, pluginId, enabled) {
+  if (typeof pluginId !== 'string' || !pluginId || typeof enabled !== 'boolean') return { state, ok: false };
+  const plugins = state.plugins && typeof state.plugins === 'object' ? state.plugins : {};
+  return { state: { ...state, plugins: { ...plugins, [pluginId]: { ...(plugins[pluginId] || {}), enabled } } }, ok: true };
+}
+
 module.exports = {
-  defaultState, loadState, saveState, addAccount, renameAccount, removeAccount, pluginOptions, setPluginOptions, MAX_ACCOUNTS, MAX_LABEL,
+  defaultState, loadState, saveState, addAccount, renameAccount, setAccountUrl, removeAccount, pluginOptions, setPluginOptions,
+  pluginEnabled, setPluginEnabled,
+  MAX_ACCOUNTS, MAX_LABEL,
 };

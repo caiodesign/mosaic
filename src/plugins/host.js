@@ -2,6 +2,7 @@
 //
 // A plugin module exports:
 //   id, name           stable id (used in saved settings) and the label shown to the player
+//   description        one or two sentences for the Plugins tab (groups are in ./catalog.js)
 //   matches(url)       true for the pages it works on; it is started and stopped as the panel navigates
 //   needs              { websocket: true } to get the page's WebSocket traffic, { page: true } to press page buttons
 //                      (both go through the DevTools protocol, attached only while such a plugin runs)
@@ -21,16 +22,21 @@
 //
 // ctx: now(), settings(), active(), changed(), log(msg), sendInput(event) (Electron input event, delivered to the page),
 //      clickElement(selector) (needs.page) -> Promise of 'clicked' | 'missing' | 'disabled' | 'failed'
-//      ('disabled' = the disabled attribute or aria-disabled="true"; hidden elements are still clicked).
+//      ('disabled' = the disabled attribute or aria-disabled="true"; hidden elements are still clicked),
+//      checkElement(selector) (needs.page) -> Promise of 'present' | 'missing' | 'disabled' | 'failed', without clicking,
+//      typeInto(selector, text) (needs.page) -> Promise of 'typed' | 'missing' | 'disabled' | 'failed': replaces an input's
+//      text and fires the 'input' and 'change' events the page listens for, as typing would.
 const BINARY_OPCODE = 2;
 const PROTOCOL_VERSION = '1.3';
 
 // Runs in the page: finds the first match for the selector, also inside shadow roots and same-origin frames,
-// and clicks it unless it is disabled. A button in a closed window still runs its handler when clicked from code,
+// and, unless it is disabled, clicks it ('click'), types into it ('type') or only reports it ('check'). A button in a closed window still runs its handler when clicked from code,
 // so hidden is fine. It only reads the page and clicks; it leaves nothing behind.
-function clickScript(selector) {
+function pageScript(selector, action, text = '') {
   return `(() => {
     const selector = ${JSON.stringify(selector)};
+    const action = ${JSON.stringify(action)};
+    const text = ${JSON.stringify(String(text))};
     const seen = new Set();
     function find(root) {
       if (!root || seen.has(root)) return null;
@@ -54,6 +60,19 @@ function clickScript(selector) {
     const el = find(document);
     if (!el) return 'missing';
     if (el.disabled || el.getAttribute('aria-disabled') === 'true') return 'disabled';
+    if (action === 'check') return 'present';
+    if (action === 'type') {
+      if (!('value' in el)) return 'failed';
+      el.focus();
+      // The native setter, so frameworks that track the value see the change.
+      const proto = el instanceof el.ownerDocument.defaultView.HTMLTextAreaElement ? 'HTMLTextAreaElement' : 'HTMLInputElement';
+      const setter = Object.getOwnPropertyDescriptor(el.ownerDocument.defaultView[proto].prototype, 'value');
+      if (setter && setter.set) setter.set.call(el, text);
+      else el.value = text;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+      return 'typed';
+    }
     el.click();
     return 'clicked';
   })()`;
@@ -109,17 +128,24 @@ function createPluginHost({ contents, plugins, options, onChange, log = () => {}
         contents.sendInputEvent(event);
         return true;
       },
-      clickElement: async (selector) => {
-        if (!(plugin.needs && plugin.needs.page) || typeof selector !== 'string' || disposed || !attached) return 'failed';
-        try {
-          const reply = await contents.debugger.sendCommand('Runtime.evaluate', { expression: clickScript(selector), returnByValue: true });
-          const value = reply && reply.result && reply.result.value;
-          return ['clicked', 'missing', 'disabled'].includes(value) ? value : 'failed';
-        } catch {
-          return 'failed';
-        }
-      },
+      clickElement: (selector) => inPage(plugin, selector, 'click'),
+      checkElement: (selector) => inPage(plugin, selector, 'check'),
+      typeInto: (selector, text) => (typeof text === 'string' ? inPage(plugin, selector, 'type', text) : Promise.resolve('failed')),
     };
+  }
+
+  const PAGE_RESULTS = { click: 'clicked', check: 'present', type: 'typed' };
+
+  async function inPage(plugin, selector, action, text) {
+    if (!(plugin.needs && plugin.needs.page) || typeof selector !== 'string' || disposed || !attached) return 'failed';
+    try {
+      const expression = pageScript(selector, action, text);
+      const reply = await contents.debugger.sendCommand('Runtime.evaluate', { expression, returnByValue: true });
+      const value = reply && reply.result && reply.result.value;
+      return [PAGE_RESULTS[action], 'missing', 'disabled'].includes(value) ? value : 'failed';
+    } catch {
+      return 'failed';
+    }
   }
 
   function each(method, ...args) {

@@ -11,6 +11,12 @@ const LEADER_GID = 9501;
 const OTHER = 502;
 const MOB = 110001;
 const SELECTOR = 'button.ph-ir-ao-lider';
+// The hunting-maps window.
+const WINDOW = '.hm-window.is-open';
+const CACAR = 'button.hb-cacar';
+const SEARCH = 'input.hm-search';
+const VOLTAR = 'button.hm-voltar-caca';
+const card = (map) => `.hm-card-go[data-mapa="${map}"]`;
 
 const pkt = (id, size, fill) => {
   const b = Buffer.alloc(size);
@@ -78,8 +84,17 @@ const bot = (mapa, ehCidade, personagemId = ME_GID) => json(4017, { v: 1, tipo: 
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function setup({ idleMinutes = 2, result = 'clicked', active = true } = {}) {
-  const h = { clock: 1_000_000, clicks: [], logs: [], changed: 0, result, settings: { idleMinutes }, pending: [], active };
+// page: selector -> answer for clickElement / checkElement / typeInto; an array answers call by call
+// (its last value sticks); 'hang' never answers until h.pending[i] is called.
+// Defaults: clicks answer h.result, checks 'missing', typing 'typed'.
+function setup({ idleMinutes = 2, result = 'clicked', active = true, page = {}, check = true } = {}) {
+  const h = { clock: 1_000_000, clicks: [], calls: [], logs: [], changed: 0, result, settings: { idleMinutes }, pending: [], active, page };
+  const answer = (selector, fallback) => {
+    let v = selector in h.page ? h.page[selector] : fallback;
+    if (Array.isArray(v)) v = v.length > 1 ? v.shift() : v[0];
+    if (v === 'hang') return new Promise((resolve) => h.pending.push(resolve));
+    return Promise.resolve(v);
+  };
   const ctx = {
     now: () => h.clock,
     settings: () => h.settings,
@@ -88,10 +103,20 @@ function setup({ idleMinutes = 2, result = 'clicked', active = true } = {}) {
     log: (msg) => h.logs.push(msg),
     clickElement: (selector) => {
       h.clicks.push(selector);
-      if (h.result === 'hang') return new Promise((resolve) => h.pending.push(resolve));
-      return Promise.resolve(h.result);
+      h.calls.push(`click ${selector}`);
+      return answer(selector, h.result);
+    },
+    typeInto: (selector, text) => {
+      h.calls.push(`type ${selector}=${text}`);
+      return answer(selector, 'typed');
     },
   };
+  if (check) {
+    ctx.checkElement = (selector) => {
+      h.calls.push(`check ${selector}`);
+      return answer(selector, 'missing');
+    };
+  }
   h.ai = plugin.create(ctx);
   h.recv = (buf, socket = 'map') => h.ai.onFrame(socket, 'in', Uint8Array.from(buf));
   h.send = (buf, socket = 'map') => h.ai.onFrame(socket, 'out', Uint8Array.from(buf));
@@ -104,9 +129,9 @@ function setup({ idleMinutes = 2, result = 'clicked', active = true } = {}) {
       await flush();
     }
   };
-  h.login = (map = 'prontera') => {
+  h.login = (map = 'prontera', gid = ME_GID) => {
     h.send(chEnter(ME), 'char');
-    h.recv(Buffer.concat([Buffer.alloc(4), charList(ME_GID, 'chics'), zoneServer(ME_GID, map)]), 'char');
+    h.recv(Buffer.concat([Buffer.alloc(4), charList(gid, 'chics'), zoneServer(gid, map)]), 'char');
   };
   // In `map`, in a party whose leader is online on `leaderMap`.
   h.party = (leaderMap = 'gl_dun01', opts = {}) =>
@@ -121,6 +146,18 @@ function ready(opts) {
   h.party('gl_dun01');
   return h;
 }
+
+// Came back to prontera from prt_fild08 (the last hunting map); the leader is on prontera too.
+function hunting(opts) {
+  const h = setup(opts);
+  h.login('prt_fild08');
+  h.recv(mapMove('prontera'));
+  h.party('prontera');
+  return h;
+}
+
+// The calls of a hunting trip that goes smoothly with the window closed.
+const smoothTrip = (map) => [`check ${WINDOW}`, `click ${CACAR}`, `type ${SEARCH}=${map}`, `click ${card(map)}`];
 
 // ---- plugin shape ----
 
@@ -171,13 +208,13 @@ test('clicks the teleport button after 2 minutes still in a town', async () => {
   assert.equal(st.state, 'watching');
   assert.equal(st.inTown, true);
   assert.equal(st.idleSec, 100);
-  assert.equal(st.note, 'In prontera, still 20s');
+  assert.equal(st.note, 'In prontera, still 20s, then teleport to the leader');
   await h.run(19);
   assert.deepEqual(h.clicks, []);
   await h.run(1);
   assert.deepEqual(h.clicks, [SELECTOR]);
   st = h.status();
-  assert.deepEqual(st.lastAction, { at: h.clock, trigger: 'idle', result: 'clicked' });
+  assert.deepEqual(st.lastAction, { at: h.clock, trigger: 'idle', target: 'leader', result: 'clicked' });
   assert.equal(st.state, 'waiting');
   assert.deepEqual(JSON.parse(JSON.stringify(st)), st, 'plain JSON data');
 });
@@ -189,7 +226,7 @@ test('stays quiet while our character moves', async () => {
     h.recv(playerMove());
   }
   assert.deepEqual(h.clicks, []);
-  assert.equal(h.status().note, 'In prontera, still 2m');
+  assert.equal(h.status().note, 'In prontera, still 2m, then teleport to the leader');
 });
 
 test('every kind of activity resets the timer', async () => {
@@ -231,7 +268,7 @@ test('the idleMinutes setting is read on every tick', async () => {
   const h = ready({ idleMinutes: 5 });
   await h.run(180);
   assert.deepEqual(h.clicks, []);
-  assert.equal(h.status().note, 'In prontera, still 2m');
+  assert.equal(h.status().note, 'In prontera, still 2m, then teleport to the leader');
   h.settings = { idleMinutes: 3 };
   await h.run(1);
   assert.equal(h.clicks.length, 1);
@@ -251,54 +288,63 @@ test('never in a field or dungeon map', async () => {
   assert.equal(st.note, 'In gl_dun01, not a town');
 });
 
-test('not without a party leader elsewhere', async (t) => {
+test('without the leader on another map it goes back to hunting', async (t) => {
   const cases = {
-    'no party': (h) => {},
+    'no party': (h) => h.recv(partyList([])),
     'we are the leader': (h) => h.recv(partyList([entry(ME, ME_GID, 'chics', 'prontera', { leader: true }), entry(OTHER, 1, 'Arrow', 'gl_dun01')])),
     'leader offline': (h) => h.party('gl_dun01', { online: false }),
     'leader on our map': (h) => h.party('prontera'),
   };
-  const notes = {
-    'no party': 'No party leader to teleport to',
-    'we are the leader': 'You lead the party: nobody to teleport to',
-    'leader offline': 'The party leader is offline',
-    'leader on our map': 'The party leader is on this map',
-  };
   for (const [name, arrange] of Object.entries(cases)) {
     await t.test(name, async () => {
       const h = setup();
-      h.login('prontera');
+      h.login('prt_fild08');
+      h.recv(mapMove('prontera'));
       arrange(h);
-      await h.run(600);
-      assert.deepEqual(h.clicks, []);
-      assert.equal(h.status().state, 'no-leader');
-      assert.equal(h.status().note, notes[name]);
-      h.ai.action('test');
+      await h.run(60);
+      assert.equal(h.status().note, 'In prontera, still 1m, then back to prt_fild08');
+      await h.run(62);
+      assert.deepEqual(h.calls, smoothTrip('prt_fild08'));
+      assert.deepEqual(h.status().lastAction, { at: h.clock, trigger: 'idle', target: 'hunt', result: 'clicked' });
+
+      // The manual test makes the same choice.
+      const k = setup();
+      k.login('prt_fild08');
+      k.recv(mapMove('prontera'));
+      arrange(k);
+      k.ai.action('test');
       await flush();
-      assert.deepEqual(h.clicks, [], 'the manual test needs a leader elsewhere too');
-      assert.equal(h.logs.length, 1);
+      assert.deepEqual(k.calls, smoothTrip('prt_fild08').slice(0, 2));
     });
   }
 });
 
-test('the leader moving away or a new leader makes it fire', async () => {
-  const h = setup();
-  h.login('prontera');
-  h.party('prontera');
-  await h.run(300);
-  assert.deepEqual(h.clicks, []);
+test('the leader moving away or a new leader switches the target', async () => {
+  const h = hunting();
+  await h.run(60);
+  assert.equal(h.status().note, 'In prontera, still 1m, then back to prt_fild08');
   h.recv(memberUpdate(LEADER, LEADER_GID, 'Chefe', 'gef_fild01', { leader: true }));
-  await h.run(1);
-  assert.equal(h.clicks.length, 1);
+  assert.equal(h.status().note, 'In prontera, still 1m, then teleport to the leader');
+  await h.run(60);
+  assert.deepEqual(h.clicks, [SELECTOR]);
 
   const k = setup();
   k.login('prontera');
   k.recv(partyList([entry(ME, ME_GID, 'chics', 'prontera', { leader: true }), entry(OTHER, 1, 'Arrow', 'gl_dun01')]));
-  await k.run(300);
-  assert.deepEqual(k.clicks, []);
   k.recv(leaderChange(ME, OTHER));
-  await k.run(1);
-  assert.equal(k.clicks.length, 1);
+  await k.run(120);
+  assert.deepEqual(k.clicks, [SELECTOR]);
+});
+
+test('nothing at all before the login is known', async () => {
+  const h = setup();
+  h.recv(zoneServer(ME_GID, 'prontera'), 'char'); // the map, but no CH_ENTER or login: no account id
+  await h.run(600);
+  assert.deepEqual(h.calls, []);
+  assert.equal(h.status().note, 'Waiting for the login to know who we are');
+  h.ai.action('test');
+  await flush();
+  assert.deepEqual(h.calls, []);
 });
 
 test('the server says which maps are towns', async () => {
@@ -405,7 +451,7 @@ test('falling asleep in town triggers one attempt', async () => {
   h.recv(asleep(true));
   await h.run(1);
   assert.equal(h.clicks.length, 1);
-  assert.deepEqual(h.status().lastAction, { at: h.clock, trigger: 'sleep', result: 'disabled' });
+  assert.deepEqual(h.status().lastAction, { at: h.clock, trigger: 'sleep', target: 'leader', result: 'disabled' });
   await h.run(1800);
   assert.equal(h.clicks.length, 1, 'once per sleep');
   h.recv(awake());
@@ -484,7 +530,8 @@ test('two instances are independent', async () => {
   await b.run(60);
   assert.equal(a.clicks.length, 1);
   assert.deepEqual(b.clicks, []);
-  assert.equal(b.status().state, 'no-leader');
+  assert.equal(b.status().state, 'watching');
+  assert.equal(b.status().note, 'In prontera, still 1m, then back to the last hunting map');
   assert.equal(b.status().idleSec, 60);
 });
 
@@ -526,4 +573,209 @@ test('a host without clickElement fails softly', async () => {
   await flush();
   assert.equal(ai.status().lastAction.result, 'failed');
   assert.equal(logs.length, 1);
+});
+
+// ---- going back to hunting ----
+
+test('the hunting trip: open the window, search the map, click its card', async () => {
+  const h = hunting();
+  await h.run(120);
+  assert.deepEqual(h.calls, smoothTrip('prt_fild08').slice(0, 2), 'check and open in the first tick');
+  assert.equal(h.status().state, 'teleporting');
+  assert.equal(h.status().note, 'Going back to prt_fild08...');
+  await h.run(1);
+  assert.deepEqual(h.calls, smoothTrip('prt_fild08').slice(0, 3));
+  await h.run(1);
+  assert.deepEqual(h.calls, smoothTrip('prt_fild08'));
+  assert.deepEqual(h.status().lastAction, { at: h.clock, trigger: 'idle', target: 'hunt', result: 'clicked' });
+  h.recv(mapMove('prt_fild08'));
+  await h.run(180);
+  assert.equal(h.status().note, 'Went back to prt_fild08 3 min ago');
+});
+
+test('a window already open is not clicked again', async () => {
+  const h = hunting({ page: { [WINDOW]: 'present' } });
+  await h.run(122);
+  assert.deepEqual(h.calls, [`check ${WINDOW}`, `type ${SEARCH}=prt_fild08`, `click ${card('prt_fild08')}`]);
+  assert.equal(h.status().lastAction.result, 'clicked');
+});
+
+test('the search box and the card may appear a few ticks later', async () => {
+  const h = hunting({ page: { [SEARCH]: ['missing', 'missing', 'typed'], [card('prt_fild08')]: ['missing', 'clicked'] } });
+  await h.run(126);
+  assert.deepEqual(h.calls, [
+    `check ${WINDOW}`,
+    `click ${CACAR}`,
+    `type ${SEARCH}=prt_fild08`,
+    `type ${SEARCH}=prt_fild08`,
+    `type ${SEARCH}=prt_fild08`,
+    `click ${card('prt_fild08')}`,
+    `click ${card('prt_fild08')}`,
+  ]);
+  assert.equal(h.status().lastAction.result, 'clicked');
+});
+
+test('the card selector is built from the exact map id', async () => {
+  const h = setup();
+  h.login('pay_dun04');
+  h.recv(mapMove('payon'));
+  await h.run(122);
+  assert.deepEqual(h.calls, smoothTrip('pay_dun04'));
+  assert.ok(h.clicks.includes('.hm-card-go[data-mapa="pay_dun04"]'));
+});
+
+test('a disabled card ends the trip', async () => {
+  const h = hunting({ page: { [card('prt_fild08')]: 'disabled' } });
+  await h.run(122);
+  assert.deepEqual(h.status().lastAction, { at: h.clock, trigger: 'idle', target: 'hunt', result: 'disabled' });
+  assert.equal(h.status().note, 'Travel to prt_fild08 is not available, retrying in 30s');
+  assert.deepEqual(h.logs, ['Travel to prt_fild08 is not available, backing off']);
+  await h.run(30);
+  assert.equal(h.calls.length, 4 + 2, 'the next attempt after 30 s');
+});
+
+test('out of ticks, it closes the window it opened and backs off', async () => {
+  const h = hunting({ page: { [WINDOW]: ['missing', 'present'], [card('prt_fild08')]: 'missing' } });
+  await h.run(120 + 10);
+  const cardClicks = Array(7).fill(`click ${card('prt_fild08')}`);
+  assert.deepEqual(h.calls, [`check ${WINDOW}`, `click ${CACAR}`, `type ${SEARCH}=prt_fild08`, ...cardClicks, `check ${WINDOW}`, `click ${CACAR}`]);
+  assert.equal(h.status().lastAction.result, 'missing');
+  assert.equal(h.status().note, 'Could not find the way back to prt_fild08, retrying in 30s');
+  assert.deepEqual(h.logs, ['Could not find the way back to prt_fild08, backing off']);
+  // The second attempt fails the same way and waits 60 s.
+  const before = h.calls.length;
+  await h.run(30 + 10);
+  assert.ok(h.calls.length > before);
+  assert.equal(h.logs.length, 1, 'logged once per streak');
+  assert.equal(h.status().note, 'Could not find the way back to prt_fild08, retrying in 1m');
+});
+
+test('out of ticks with the window already closed, nothing is clicked to close it', async () => {
+  const h = hunting({ page: { [SEARCH]: 'missing' } });
+  await h.run(120 + 10);
+  assert.deepEqual(h.calls, [`check ${WINDOW}`, `click ${CACAR}`, ...Array(8).fill(`type ${SEARCH}=prt_fild08`), `check ${WINDOW}`]);
+  assert.equal(h.status().lastAction.result, 'missing');
+});
+
+test('a missing or disabled Cacar button ends the trip', async () => {
+  for (const result of ['missing', 'disabled']) {
+    const h = hunting({ page: { [CACAR]: result } });
+    await h.run(125);
+    assert.deepEqual(h.calls, [`check ${WINDOW}`, `click ${CACAR}`]);
+    assert.equal(h.status().lastAction.result, result);
+  }
+});
+
+test("without a known hunting map it uses the server's Voltar a cacar button", async () => {
+  const h = setup({ page: { [VOLTAR]: ['missing', 'missing', 'clicked'] } });
+  h.login('prontera');
+  await h.run(60);
+  assert.equal(h.status().note, 'In prontera, still 1m, then back to the last hunting map');
+  await h.run(63);
+  assert.deepEqual(h.calls, [`check ${WINDOW}`, `click ${CACAR}`, `click ${VOLTAR}`, `click ${VOLTAR}`, `click ${VOLTAR}`]);
+  assert.equal(h.status().lastAction.result, 'clicked');
+
+  const k = setup({ page: { [VOLTAR]: 'missing', [WINDOW]: ['missing', 'present'] } });
+  k.login('prontera');
+  await k.run(130);
+  assert.deepEqual(k.calls, [`check ${WINDOW}`, `click ${CACAR}`, ...Array(8).fill(`click ${VOLTAR}`), `check ${WINDOW}`, `click ${CACAR}`]);
+  assert.equal(k.status().note, 'No hunting map to go back to, retrying in 30s');
+});
+
+test('an unsafe map id is never put in a selector', async () => {
+  const h = setup();
+  h.login('prt"]x');
+  h.recv(mapMove('prontera'));
+  assert.equal(h.status().note, 'In prontera, still 2m, then back to the last hunting map');
+  await h.run(121);
+  assert.deepEqual(h.calls, [`check ${WINDOW}`, `click ${CACAR}`, `click ${VOLTAR}`]);
+  assert.ok(h.calls.every((c) => !c.includes('prt"')));
+});
+
+test('the last hunting map follows us, survives a reload and resets for another character', async () => {
+  const h = setup();
+  h.login('prt_fild08');
+  h.recv(mapMove('gef_fild01'));
+  h.recv(mapMove('geffen'));
+  assert.equal(h.status().note, 'In geffen, still 2m, then back to gef_fild01');
+  h.ai.onPageReload();
+  h.login('prontera');
+  assert.equal(h.status().note, 'In prontera, still 2m, then back to gef_fild01', 'same character after a reload');
+  h.ai.onSocketClosed('char'); // back to the character select: a new character-server connection
+  h.login('prontera', 6);
+  assert.equal(h.status().note, 'In prontera, still 2m, then back to the last hunting map', 'another character');
+});
+
+test('a town learned from the server is not a hunting map', async () => {
+  const h = setup();
+  h.login('prt_fild08');
+  h.recv(mapMove('ra_temple'));
+  h.recv(bot('ra_temple', true));
+  assert.equal(h.status().note, 'In ra_temple, still 2m, then back to prt_fild08');
+});
+
+test('a map change mid-trip cancels it', async () => {
+  const h = hunting({ page: { [SEARCH]: 'missing' } });
+  await h.run(122);
+  const before = h.calls.length;
+  h.recv(mapMove('prt_fild08'));
+  await h.run(30);
+  assert.equal(h.calls.length, before);
+  assert.equal(h.status().lastAction, null);
+  assert.equal(h.status().state, 'watching');
+});
+
+test('one page call in flight during a trip', async () => {
+  const h = hunting({ page: { [SEARCH]: 'hang' } });
+  await h.run(121);
+  await h.run(20);
+  assert.deepEqual(h.calls, smoothTrip('prt_fild08').slice(0, 3));
+  assert.equal(h.status().state, 'teleporting');
+  h.ai.action('test');
+  await flush();
+  assert.equal(h.calls.length, 3, 'no new attempt while a trip is in progress');
+  h.pending[0]('typed');
+  await flush();
+  await h.run(1);
+  assert.deepEqual(h.calls, smoothTrip('prt_fild08'));
+});
+
+test('dispose mid-trip: nothing fires afterwards', async () => {
+  const h = hunting({ page: { [card('prt_fild08')]: 'hang' } });
+  await h.run(122);
+  assert.equal(h.calls.length, 4);
+  h.ai.dispose();
+  const changed = h.changed;
+  h.pending[0]('missing');
+  await flush();
+  await h.run(60);
+  assert.equal(h.calls.length, 4);
+  assert.equal(h.changed, changed);
+  assert.deepEqual(h.logs, []);
+});
+
+test('a page reload mid-trip cancels it', async () => {
+  const h = hunting({ page: { [SEARCH]: 'missing' } });
+  await h.run(121);
+  const before = h.calls.length;
+  h.ai.onPageReload();
+  await h.run(30);
+  assert.equal(h.calls.length, before);
+});
+
+test('switching off mid-trip stops it', async () => {
+  const h = hunting({ page: { [SEARCH]: 'missing' } });
+  await h.run(121);
+  const before = h.calls.length;
+  h.active = false;
+  await h.run(30);
+  assert.equal(h.calls.length, before);
+  assert.equal(h.status().state, 'off');
+});
+
+test('a host without checkElement still opens the window and never closes it', async () => {
+  const h = hunting({ check: false, page: { [card('prt_fild08')]: 'missing' } });
+  await h.run(120 + 10);
+  assert.deepEqual(h.calls, [`click ${CACAR}`, `type ${SEARCH}=prt_fild08`, ...Array(7).fill(`click ${card('prt_fild08')}`)]);
+  assert.equal(h.status().lastAction.result, 'missing');
 });

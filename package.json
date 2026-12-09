@@ -1,8 +1,8 @@
 {
-  "name": "ro-multi",
+  "name": "mosaic",
   "version": "1.0.0",
   "private": true,
-  "description": "Play several Ragnarok accounts side by side in one window",
+  "description": "Several sites side by side in one window, each with its own address and login",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
