@@ -1,0 +1,41 @@
+// Town maps, as a fallback. The client has no static town list (its Towninfo.lub only holds NPC
+// markers), so the plugin prefers the server's own verdict when it has one: ZC_RAGIDLE_BOT's
+// contexto.ehCidade for a map, or ZC_RAGIDLE_SONO's cidade flag. This list covers the rest.
+const TOWNS = new Set([
+  'prontera',
+  'geffen',
+  'payon',
+  'morocc',
+  'alberta',
+  'izlude',
+  'aldebaran',
+  'yuno',
+  'comodo',
+  'umbala',
+  'niflheim',
+  'amatsu',
+  'gonryun',
+  'louyang',
+  'ayothaya',
+  'jawaii',
+  'einbroch',
+  'einbech',
+  'lighthalzen',
+  'hugel',
+  'rachel',
+  'veins',
+  'moscovia',
+  'brasilis',
+  'dewata',
+  'malangdo',
+  'malaya',
+  'eclage',
+  'mora',
+  'manuk',
+  'splendide',
+  'dicastes01',
+  'mid_camp',
+  'xmas',
+]);
+
+module.exports = { TOWNS };

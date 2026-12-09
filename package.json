@@ -1,0 +1,14 @@
+{
+  "name": "mosaic",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Several sites side by side in one window, each with its own address and login",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "devDependencies": {
+    "electron": "45.2.3"
+  }
+}

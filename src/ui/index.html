@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'">
+    <title>Mosaic</title>
+    <link rel="stylesheet" href="ui.css">
+  </head>
+  <body>
+    <header id="top-bar">
+      <nav id="tabs">
+        <button type="button" class="tab" data-tab="windows">Windows</button>
+        <button type="button" class="tab" data-tab="plugins">Plugins</button>
+      </nav>
+      <button id="add" type="button">+ Add window</button>
+      <span id="title">Mosaic</span>
+    </header>
+    <main id="panels"></main>
+    <section id="plugins-page" hidden></section>
+    <div id="first-run" hidden>
+      <button id="add-first" type="button">Add your first window</button>
+    </div>
+    <script src="plugins/ro-dps.js"></script>
+    <script src="ui.js"></script>
+  </body>
+</html>
