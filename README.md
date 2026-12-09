@@ -45,7 +45,18 @@ for you.
   town, this plugin teleports to your party leader (when the leader is on another map) or goes back to your last
   hunting map. It is off until you switch it on in a panel's bar.
 
-## Getting started
+## Download
+
+Get the latest version from the [Releases page](https://github.com/caiodesign/mosaic/releases) (Windows 10 and 11,
+64-bit):
+
+- **`Mosaic-Setup-<version>.exe`**: installer, adds Mosaic to the Start menu and the desktop.
+- **`Mosaic-<version>-portable.exe`**: runs without installing.
+
+The files are not code-signed yet, so Windows SmartScreen may say it "protected your PC". Click **More info**, then
+**Run anyway**.
+
+## Running from source
 
 You need Windows and [Node.js](https://nodejs.org/) (version 22 or newer).
 
@@ -91,6 +102,7 @@ Only `https` addresses are accepted. Typing `example.com` opens `https://example
 
 ```sh
 npm test
+npm run dist   # builds the installer and the portable .exe into dist/
 ```
 
 - `src/main.js`: the app window, panels and everything the UI can ask for

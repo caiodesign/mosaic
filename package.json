@@ -1,14 +1,61 @@
 {
   "name": "mosaic",
+  "productName": "Mosaic",
   "version": "1.0.0",
   "private": true,
   "description": "Several sites side by side in one window, each with its own address and login",
+  "author": "Caio Oliveira",
+  "license": "MIT",
+  "repository": "github:caiodesign/mosaic",
   "main": "src/main.js",
   "scripts": {
     "start": "electron .",
-    "test": "node --test \"test/*.test.js\""
+    "test": "node --test \"test/*.test.js\"",
+    "dist": "electron-builder --win"
   },
   "devDependencies": {
-    "electron": "45.2.3"
+    "electron": "45.2.3",
+    "electron-builder": "26.18.0"
+  },
+  "build": {
+    "appId": "com.caiodesign.mosaic",
+    "productName": "Mosaic",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "src/**/*",
+      "assets/icon.ico",
+      "assets/icon.png",
+      "package.json",
+      "!src/import-logins.js"
+    ],
+    "win": {
+      "icon": "assets/icon.ico",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Mosaic-Setup-${version}.exe",
+      "shortcutName": "Mosaic"
+    },
+    "portable": {
+      "artifactName": "Mosaic-${version}-portable.exe"
+    },
+    "publish": null
   }
 }
