@@ -12,6 +12,8 @@ const PLUGINS = require('./plugins');
 const { describeCatalog } = require('./plugins/catalog');
 
 const DEFAULT_SIZE = { width: 1400, height: 900 };
+// The window and taskbar icon (made by scripts/make-icon.py). Windows wants the .ico for crisp small sizes.
+const ICON = path.join(__dirname, '..', 'assets', process.platform === 'win32' ? 'icon.ico' : 'icon.png');
 const HIDE_VIEW_STATUSES = new Set(['failed', 'crashed']);
 const PLUGIN_PUSH_MS = 300; // at most this often after a plugin reports a change
 const PLUGIN_TICK_MS = 1000; // live numbers (like DPS over the last seconds) move even without new events
@@ -315,6 +317,7 @@ function start() {
       minWidth: 640,
       minHeight: 480,
       title: APP_NAME,
+      icon: ICON,
       backgroundColor: '#111318',
       autoHideMenuBar: true,
       show: false,

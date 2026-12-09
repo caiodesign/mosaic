@@ -15,6 +15,7 @@ $shortcut = $shell.CreateShortcut($link)
 $shortcut.TargetPath = $electron
 $shortcut.Arguments = '"' + $repo + '"'
 $shortcut.WorkingDirectory = $repo
+$shortcut.IconLocation = (Join-Path $repo 'assets\icon.ico') + ',0'
 $shortcut.Description = 'Several sites side by side, each with its own login'
 $shortcut.Save()
 if (Test-Path -LiteralPath $oldLink) { Remove-Item -LiteralPath $oldLink }

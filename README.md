@@ -1,3 +1,5 @@
+<img src="assets/icon.svg" alt="" width="96" align="right">
+
 # Mosaic
 
 Several websites side by side in one window, each with its own address and its own saved login.
